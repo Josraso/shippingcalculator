@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<module>
+    <name>shippingcalculator</name>
+    <displayName><![CDATA[Product Shipping Calculator]]></displayName>
+    <version><![CDATA[1.0.0]]></version>
+    <description><![CDATA[Allows customers to calculate shipping costs for products before adding them to cart.]]></description>
+    <author><![CDATA[Josraso]]></author>
