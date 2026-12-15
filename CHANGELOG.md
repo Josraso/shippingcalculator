@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 — 2026-12-15
+
+- **Arreglado:** faltaban transportistas. A un visitante sin identificar solo se le mostraban los transportistas del grupo «Visitante»; ahora cuentan también los de «Invitado» y «Cliente», que es lo que tendrá al comprar.
+- **Arreglado:** transportistas por importe que no salían. Si el transportista tiene guardado un tipo (peso o importe) pero sus precios para esa zona están en el otro, ahora se usan los que tiene.
+- **Nuevo:** «Probar el cálculo» en la configuración: eliges producto, combinación, cantidad, país y provincia y te dice, transportista por transportista, si sale, con qué precio y, si no sale, por qué (zona, grupos, tramos, peso máximo, transportistas del producto…).
+
 ## 2.2.1 — 2026-12-15
 
 - **Arreglado:** los transportistas de módulo con los tramos de precio o peso puestos a mano (como GLS) volvían a no dar precio. Ahora se calculan con sus tramos, como en el carrito. Solo los que calculan el precio con su propio módulo (MBE…) salen con «Se calcula al hacer el pedido».
