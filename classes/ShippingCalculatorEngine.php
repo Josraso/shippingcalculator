@@ -158,7 +158,7 @@ class ShippingCalculatorEngine
             'shown' => null,
             'reason' => sprintf(
                 $this->t('Zona %1$s. Peso %2$s kg. Importe del producto %3$s (con IVA).'),
-                Zone::getNameById($idZone) ?: $idZone,
+                $this->zoneName($idZone),
                 round($totalWeight, 3),
                 $this->formatPrice($orderTotal, $currency)
             ),
@@ -175,6 +175,13 @@ class ShippingCalculatorEngine
         usort($options, array($this, 'sortOptions'));
 
         return $this->result($country, $state, $options, '', $withTax);
+    }
+
+    protected function zoneName($idZone)
+    {
+        $name = Db::getInstance()->getValue('SELECT `name` FROM `' . _DB_PREFIX_ . 'zone` WHERE `id_zone` = ' . (int) $idZone);
+
+        return $name ? $name . ' (' . (int) $idZone . ')' : (string) (int) $idZone;
     }
 
     protected function result(Country $country, $state, array $options, $notice, $withTax)

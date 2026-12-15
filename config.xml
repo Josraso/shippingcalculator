@@ -2,7 +2,7 @@
 <module>
     <name>shippingcalculator</name>
     <displayName><![CDATA[Calculadora de gastos de envío]]></displayName>
-    <version><![CDATA[2.3.0]]></version>
+    <version><![CDATA[2.3.1]]></version>
     <description><![CDATA[Permite al cliente calcular en la ficha de producto los gastos de envío a su país o provincia con cada transportista, antes de añadirlo al carrito.]]></description>
     <author><![CDATA[josra]]></author>
     <tab><![CDATA[shipping_logistics]]></tab>

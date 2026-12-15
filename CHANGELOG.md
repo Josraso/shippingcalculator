@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1 — 2026-12-15
+
+- **Arreglado:** la 2.3.0 daba error en todos los cálculos (llamaba a una función que PrestaShop no tiene). También en la prueba con provincia.
+
 ## 2.3.0 — 2026-12-15
 
 - **Arreglado:** faltaban transportistas. A un visitante sin identificar solo se le mostraban los transportistas del grupo «Visitante»; ahora cuentan también los de «Invitado» y «Cliente», que es lo que tendrá al comprar.
