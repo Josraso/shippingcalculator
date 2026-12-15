@@ -1,227 +1,137 @@
 /**
- * 2007-2025 PrestaShop
+ * Calculadora de gastos de envío en la ficha de producto.
  *
- * NOTICE OF LICENSE
- *
- * This source file is subject to the Academic Free License (AFL 3.0)
- * that is bundled with this package in the file LICENSE.txt.
- * It is also available through the world-wide-web at this URL:
- * http://opensource.org/licenses/afl-3.0.php
- *
- * @author    Josraso <josraso@gmail.com>
- * @copyright 2025 PrestaShop SA
- * @license   Academic Free License (AFL 3.0)
- * @version   v34
- * @date      2025-03-03 09:37:40
+ * @author josra
  */
-
-#shipping-calculator {
-    margin: 20px 0;
-    padding: 20px;
+.shipping-calculator {
+    margin: 1rem 0;
+    padding: 1rem;
     border: 1px solid #e5e5e5;
-    border-radius: 8px;
-    background-color: #fff;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-}
-
-#shipping-calculator h3 {
-    margin: 0 0 20px;
-    padding-bottom: 10px;
-    border-bottom: 2px solid #f5f5f5;
-    font-size: 1.25rem;
-    color: #232323;
-}
-
-#shipping-calculator select {
-    width: 100%;
-    margin-bottom: 15px;
-    padding: 8px 12px;
-    border: 1px solid #ddd;
     border-radius: 4px;
-    background-color: #fff;
-    font-size: 14px;
-}
-
-#shipping-calculator .form-group {
-    margin-bottom: 20px;
-}
-
-#shipping-calculator label {
-    display: block;
-    margin-bottom: 8px;
-    color: #232323;
-    font-weight: 600;
-}
-
-#shipping-calculator button {
-    padding: 10px 20px;
-    font-size: 14px;
-    font-weight: 600;
-}
-
-/* Resultados */
-#shipping-calculator-results {
-    margin-top: 25px;
-}
-
-#shipping-calculator-results h4 {
-    margin: 0 0 15px;
-    font-size: 1.1rem;
-    color: #232323;
-}
-
-#shipping-calculator-results table {
-    width: 100%;
-    margin-top: 15px;
-    border-collapse: separate;
-    border-spacing: 0;
     background: #fff;
-    border-radius: 8px;
-    overflow: hidden;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
 }
 
-#shipping-calculator-results th,
-#shipping-calculator-results td {
-    padding: 12px 15px;
+.shipping-calculator__title {
+    margin: 0 0 .75rem;
+    font-weight: 700;
+}
+
+.shipping-calculator__fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+}
+
+.shipping-calculator__fields .form-group {
+    flex: 1 1 180px;
+    margin-bottom: .75rem;
+}
+
+.shipping-calculator label {
+    display: block;
+    margin-bottom: .25rem;
+    font-weight: 600;
+}
+
+.shipping-calculator select.form-control {
+    width: 100% !important;
+}
+
+.shipping-calculator__loading,
+.shipping-calculator__error {
+    display: none;
+    margin: .75rem 0 0;
+}
+
+.shipping-calculator__spinner {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-right: .4em;
+    vertical-align: -.15em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: shipping-calculator-spin .8s linear infinite;
+}
+
+@keyframes shipping-calculator-spin {
+    to { transform: rotate(360deg); }
+}
+
+.shipping-calculator__results:empty {
+    display: none;
+}
+
+.shipping-calculator__results {
+    margin-top: 1rem;
+}
+
+.shipping-calculator__destination {
+    margin: 0 0 .5rem;
+}
+
+.shipping-calculator__table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.shipping-calculator__table th,
+.shipping-calculator__table td {
+    padding: .5rem;
     text-align: left;
     border-bottom: 1px solid #eee;
+    vertical-align: top;
 }
 
-#shipping-calculator-results th {
-    background-color: #f8f9fa;
+.shipping-calculator__table th {
+    font-size: .85em;
     font-weight: 600;
-    color: #232323;
-    text-transform: uppercase;
-    font-size: 0.85rem;
-    letter-spacing: 0.5px;
+    background: #f8f8f8;
 }
 
-#shipping-calculator-results td {
-    font-size: 14px;
-    color: #666;
-}
-
-#shipping-calculator-results tr:last-child td {
-    border-bottom: none;
-}
-
-#shipping-calculator-results tr:hover td {
-    background-color: #f8f9fa;
-}
-
-/* Columnas específicas */
-#shipping-calculator-results th:nth-child(1),
-#shipping-calculator-results td:nth-child(1) {
-    width: 35%;
-}
-
-#shipping-calculator-results th:nth-child(2),
-#shipping-calculator-results td:nth-child(2) {
-    width: 45%;
-}
-
-#shipping-calculator-results th:nth-child(3),
-#shipping-calculator-results td:nth-child(3) {
-    width: 20%;
+.shipping-calculator__table th:last-child,
+.shipping-calculator__table td:last-child {
     text-align: right;
+    white-space: nowrap;
     font-weight: 600;
 }
 
-/* Loader */
-.shipping-calculator-loading {
-    display: none;
-    text-align: center;
-    padding: 20px;
-    color: #666;
-}
-
-.shipping-calculator-loading i {
-    animation: rotate 1s linear infinite;
-    margin-right: 8px;
-}
-
-/* Error message */
-.shipping-calculator-error {
-    display: none;
-    padding: 12px 15px;
-    margin: 15px 0;
-    background-color: #fff3f3;
-    border: 1px solid #ffcdd2;
-    border-radius: 4px;
-    color: #f44336;
-    font-size: 14px;
-}
-
-/* Destination info */
-#shipping-calculator-results p {
-    margin: 0 0 15px;
-    padding: 10px 15px;
-    background-color: #e8f5e9;
-    border-radius: 4px;
+.shipping-calculator__table td.is-free {
     color: #2e7d32;
-    font-size: 14px;
 }
 
-/* Responsive design */
-@media (max-width: 768px) {
-    #shipping-calculator {
-        padding: 15px;
+.shipping-calculator__note {
+    margin: .5rem 0 0;
+    font-size: .85em;
+    color: #777;
+}
+
+@media (max-width: 575px) {
+    .shipping-calculator__table thead {
+        display: none;
     }
 
-    #shipping-calculator-results table,
-    #shipping-calculator-results thead,
-    #shipping-calculator-results tbody,
-    #shipping-calculator-results th,
-    #shipping-calculator-results td,
-    #shipping-calculator-results tr {
+    .shipping-calculator__table tr {
         display: block;
-    }
-
-    #shipping-calculator-results thead tr {
-        position: absolute;
-        top: -9999px;
-        left: -9999px;
-    }
-
-    #shipping-calculator-results tr {
-        margin-bottom: 15px;
-        border: 1px solid #ddd;
-        border-radius: 4px;
-    }
-
-    #shipping-calculator-results td {
-        position: relative;
-        padding: 12px 10px 12px 40%;
-        border: none;
         border-bottom: 1px solid #eee;
+        padding: .25rem 0;
     }
 
-    #shipping-calculator-results td:last-child {
-        border-bottom: none;
+    .shipping-calculator__table td,
+    .shipping-calculator__table td:last-child {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        border: 0;
+        padding: .25rem 0;
+        text-align: right;
+        white-space: normal;
     }
 
-    #shipping-calculator-results td:before {
-        position: absolute;
-        left: 10px;
-        width: 35%;
-        padding-right: 10px;
-        white-space: nowrap;
+    .shipping-calculator__table td::before {
+        content: attr(data-label);
         font-weight: 600;
-        color: #232323;
-    }
-
-    #shipping-calculator-results td:nth-of-type(1):before { content: "Carrier"; }
-    #shipping-calculator-results td:nth-of-type(2):before { content: "Delivery Time"; }
-    #shipping-calculator-results td:nth-of-type(3):before { content: "Cost"; }
-
-    #shipping-calculator-results td:nth-child(3) {
         text-align: left;
     }
-}
-
-/* Animación para el loader */
-@keyframes rotate {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
 }
