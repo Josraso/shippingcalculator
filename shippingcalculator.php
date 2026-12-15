@@ -38,7 +38,7 @@ class ShippingCalculator extends Module
     {
         $this->name = 'shippingcalculator';
         $this->tab = 'shipping_logistics';
-        $this->version = '2.2.0';
+        $this->version = '2.2.1';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = array(
@@ -218,7 +218,7 @@ class ShippingCalculator extends Module
                         'name' => self::CONF_MODULE_CARRIERS,
                         'is_bool' => true,
                         'values' => $switch,
-                        'desc' => $this->l('Los transportistas que calculan su precio con su propio módulo (MBE, etc.) necesitan un pedido real. Si está activado, salen en la lista con el texto «Se calcula al hacer el pedido»; si no, no salen.'),
+                        'desc' => $this->l('Los transportistas de módulo con sus tramos de precio o peso puestos a mano (GLS, etc.) se calculan siempre con esos tramos, como en el carrito. Esto es solo para los que calculan el precio con su propio módulo (MBE, etc.), que necesitan un pedido real: si está activado salen con «Se calcula al hacer el pedido»; si no, no salen.'),
                     ),
                 ),
                 'submit' => array(

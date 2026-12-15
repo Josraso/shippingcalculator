@@ -241,11 +241,10 @@ class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
             false,
             (int) $idZone,
             $groups,
-            Carrier::PS_CARRIERS_AND_CARRIER_MODULES_NEED_RANGE
+            Carrier::ALL_CARRIERS
         );
 
         $allowed = ShippingCalculator::getAllowedCarrierRefs();
-        $showModules = (bool) Configuration::get(ShippingCalculator::CONF_MODULE_CARRIERS);
 
         // Transportistas asignados al producto (pestaña Envío de la ficha)
         $productRefs = array();
@@ -260,9 +259,6 @@ class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
                 continue;
             }
             if ($productRefs && !in_array($ref, $productRefs, true)) {
-                continue;
-            }
-            if (!empty($row['is_module']) && !$showModules) {
                 continue;
             }
             $result[] = $row;
@@ -305,15 +301,18 @@ class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
             return $this->freeOption($option);
         }
 
+        // Transportista de módulo que no usa tramos: el precio solo lo sabe su módulo, con un pedido real
+        if ($carrier->is_module && $carrier->shipping_external && !$carrier->need_range) {
+            return $this->moduleOption($option);
+        }
+
         $method = $carrier->getShippingMethod();
         $idCurrency = (int) $currency->id;
 
         // Sin precios para esta zona: PrestaShop no lo ofrece
         if (($method == Carrier::SHIPPING_METHOD_WEIGHT && $carrier->getMaxDeliveryPriceByWeight((int) $idZone) === false)
             || ($method == Carrier::SHIPPING_METHOD_PRICE && $carrier->getMaxDeliveryPriceByPrice((int) $idZone) === false)) {
-            if (!$carrier->is_module) {
-                return null;
-            }
+            return $this->onlyModule($carrier) ? $this->moduleOption($option) : null;
         }
 
         // «Desactivar el transportista» fuera de rango
@@ -329,12 +328,7 @@ class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
         $freeWeight = (float) Configuration::get('PS_SHIPPING_FREE_WEIGHT');
         if (($freePrice > 0 && $orderTotal >= Tools::convertPrice($freePrice, $currency))
             || ($freeWeight > 0 && $totalWeight >= $freeWeight)) {
-            return $carrier->is_module ? $this->moduleOption($option) : $this->freeOption($option);
-        }
-
-        // Transportistas de módulo: su precio sale de su propio módulo con un carrito real
-        if ($carrier->is_module) {
-            return $this->moduleOption($option);
+            return $this->freeOption($option);
         }
 
         if ($method == Carrier::SHIPPING_METHOD_WEIGHT) {
@@ -375,8 +369,22 @@ class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
         return $option;
     }
 
+    /**
+     * ¿Solo su módulo sabe el precio? (transportista de módulo con cálculo externo).
+     * Los de módulo con los tramos puestos a mano (GLS, etc.) se calculan con sus tramos, como el carrito.
+     */
+    protected function onlyModule(Carrier $carrier)
+    {
+        return $carrier->is_module && $carrier->shipping_external;
+    }
+
+    /** @return array|null null si se ha elegido no mostrar los transportistas sin precio conocido */
     protected function moduleOption(array $option)
     {
+        if (!Configuration::get(ShippingCalculator::CONF_MODULE_CARRIERS)) {
+            return null;
+        }
+
         $option['price'] = $this->t('Se calcula al hacer el pedido');
         $option['price_raw'] = null;
 
