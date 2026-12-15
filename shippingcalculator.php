@@ -39,7 +39,7 @@ class ShippingCalculator extends Module
     {
         $this->name = 'shippingcalculator';
         $this->tab = 'shipping_logistics';
-        $this->version = '2.3.0';
+        $this->version = '2.3.1';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = array(
@@ -271,7 +271,7 @@ class ShippingCalculator extends Module
             $engine = new ShippingCalculatorEngine($this, $this->context);
             try {
                 $idState = $values['SC_TEST_STATE'];
-                if ($idState && (int) State::getIdCountry($idState) !== $values['SC_TEST_COUNTRY']) {
+                if ($idState && (int) Db::getInstance()->getValue('SELECT `id_country` FROM `' . _DB_PREFIX_ . 'state` WHERE `id_state` = ' . (int) $idState) !== $values['SC_TEST_COUNTRY']) {
                     $idState = 0;
                 }
                 $data = $engine->calculate($values['SC_TEST_PRODUCT'], $values['SC_TEST_ATTRIBUTE'], $values['SC_TEST_QTY'], $values['SC_TEST_COUNTRY'], $idState);
