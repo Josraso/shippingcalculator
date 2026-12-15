@@ -19,6 +19,7 @@ if (!defined('_PS_VERSION_')) {
 }
 
 require_once dirname(__FILE__) . '/classes/ShippingcalculatorUpdater.php';
+require_once dirname(__FILE__) . '/classes/ShippingCalculatorEngine.php';
 
 class ShippingCalculator extends Module
 {
@@ -38,7 +39,7 @@ class ShippingCalculator extends Module
     {
         $this->name = 'shippingcalculator';
         $this->tab = 'shipping_logistics';
-        $this->version = '2.2.1';
+        $this->version = '2.3.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = array(
@@ -135,7 +136,7 @@ class ShippingCalculator extends Module
             $output .= $this->displayConfirmation($this->l('Ajustes guardados.'));
         }
 
-        $forms = $this->renderForm();
+        $forms = $this->renderForm() . $this->renderTest();
         $info = $updater->getInfo();
         $panel = $updater->renderPanel();
 
@@ -248,6 +249,101 @@ class ShippingCalculator extends Module
         );
 
         return $helper->generateForm(array($fields_form));
+    }
+
+    /**
+     * Prueba del cálculo: producto + destino, y por qué sale o no cada transportista.
+     * Calcula como un visitante sin identificar (grupos visitante, invitado y cliente).
+     */
+    protected function renderTest()
+    {
+        $idLang = (int) $this->context->language->id;
+        $values = array(
+            'SC_TEST_PRODUCT' => (int) Tools::getValue('SC_TEST_PRODUCT'),
+            'SC_TEST_ATTRIBUTE' => (int) Tools::getValue('SC_TEST_ATTRIBUTE'),
+            'SC_TEST_QTY' => max(1, (int) Tools::getValue('SC_TEST_QTY', 1)),
+            'SC_TEST_COUNTRY' => (int) Tools::getValue('SC_TEST_COUNTRY', (int) Configuration::get('PS_COUNTRY_DEFAULT')),
+            'SC_TEST_STATE' => (int) Tools::getValue('SC_TEST_STATE'),
+        );
+
+        $result = '';
+        if (Tools::isSubmit('submitShippingCalculatorTest')) {
+            $engine = new ShippingCalculatorEngine($this, $this->context);
+            try {
+                $idState = $values['SC_TEST_STATE'];
+                if ($idState && (int) State::getIdCountry($idState) !== $values['SC_TEST_COUNTRY']) {
+                    $idState = 0;
+                }
+                $data = $engine->calculate($values['SC_TEST_PRODUCT'], $values['SC_TEST_ATTRIBUTE'], $values['SC_TEST_QTY'], $values['SC_TEST_COUNTRY'], $idState);
+                $result = $this->renderTrace($engine->trace, $data);
+            } catch (Exception $e) {
+                $result = $this->displayError($e->getMessage());
+                if ($engine->trace) {
+                    $result .= $this->renderTrace($engine->trace, null);
+                }
+            }
+        }
+
+        $countries = array();
+        foreach (Country::getCountries($idLang, true) as $c) {
+            $countries[] = array('id' => (int) $c['id_country'], 'name' => $c['name']);
+        }
+        $states = array(array('id' => 0, 'name' => $this->l('— Sin provincia —')));
+        $rows = Db::getInstance()->executeS('SELECT s.`id_state`, s.`name`, cl.`name` AS country FROM `' . _DB_PREFIX_ . 'state` s
+            INNER JOIN `' . _DB_PREFIX_ . 'country` c ON (c.`id_country` = s.`id_country` AND c.`active` = 1 AND c.`contains_states` = 1)
+            LEFT JOIN `' . _DB_PREFIX_ . 'country_lang` cl ON (cl.`id_country` = s.`id_country` AND cl.`id_lang` = ' . $idLang . ')
+            WHERE s.`active` = 1 ORDER BY cl.`name`, s.`name`');
+        foreach ((array) $rows as $r) {
+            $states[] = array('id' => (int) $r['id_state'], 'name' => $r['country'] . ' - ' . $r['name']);
+        }
+
+        $form = array('form' => array(
+            'legend' => array('title' => $this->l('Probar el cálculo'), 'icon' => 'icon-search'),
+            'description' => $this->l('Calcula como lo vería un visitante en la ficha y dice, transportista por transportista, por qué sale o por qué no.'),
+            'input' => array(
+                array('type' => 'text', 'label' => $this->l('ID del producto'), 'name' => 'SC_TEST_PRODUCT', 'col' => 2, 'required' => true),
+                array('type' => 'text', 'label' => $this->l('ID de la combinación'), 'name' => 'SC_TEST_ATTRIBUTE', 'col' => 2, 'desc' => $this->l('0: la combinación por defecto.')),
+                array('type' => 'text', 'label' => $this->l('Cantidad'), 'name' => 'SC_TEST_QTY', 'col' => 2),
+                array('type' => 'select', 'label' => $this->l('País'), 'name' => 'SC_TEST_COUNTRY', 'options' => array('query' => $countries, 'id' => 'id', 'name' => 'name')),
+                array('type' => 'select', 'label' => $this->l('Provincia'), 'name' => 'SC_TEST_STATE', 'options' => array('query' => $states, 'id' => 'id', 'name' => 'name'), 'desc' => $this->l('Solo cuenta si es del país elegido.')),
+            ),
+            'submit' => array('title' => $this->l('Probar'), 'icon' => 'process-icon-refresh'),
+        ));
+
+        $helper = new HelperForm();
+        $helper->show_toolbar = false;
+        $helper->module = $this;
+        $helper->default_form_language = $idLang;
+        $helper->submit_action = 'submitShippingCalculatorTest';
+        $helper->currentIndex = $this->getConfigUrl(false);
+        $helper->token = Tools::getAdminTokenLite('AdminModules');
+        $helper->tpl_vars = array('fields_value' => $values, 'languages' => $this->context->controller->getLanguages(), 'id_language' => $idLang);
+
+        return $helper->generateForm(array($form)) . $result;
+    }
+
+    protected function renderTrace(array $trace, $data)
+    {
+        $html = '<div class="panel"><div class="panel-heading"><i class="icon-list"></i> ' . $this->l('Resultado de la prueba') . '</div>';
+        if ($data !== null) {
+            $html .= '<p>' . Tools::safeOutput($this->l('Envío a') . ' ' . $data['country'] . ($data['state'] ? ', ' . $data['state'] : '')) . '</p>';
+            if ($data['notice'] !== '') {
+                $html .= '<div class="alert alert-info">' . Tools::safeOutput($data['notice']) . '</div>';
+            }
+        }
+        $html .= '<table class="table"><thead><tr><th>' . $this->l('Transportista') . '</th><th>' . $this->l('¿Sale?') . '</th><th>' . $this->l('Motivo') . '</th></tr></thead><tbody>';
+        foreach ($trace as $t) {
+            if ($t['shown'] === null) {
+                $html .= '<tr><td colspan="3"><strong>' . Tools::safeOutput($t['reason']) . '</strong></td></tr>';
+                continue;
+            }
+            $html .= '<tr><td>' . Tools::safeOutput($t['name']) . '</td><td>'
+                . ($t['shown'] ? '<span class="badge badge-success">' . $this->l('Sí') . '</span>' : '<span class="badge badge-danger">' . $this->l('No') . '</span>')
+                . '</td><td>' . Tools::safeOutput($t['reason']) . '</td></tr>';
+        }
+        $html .= '</tbody></table></div>';
+
+        return $html;
     }
 
     /**
