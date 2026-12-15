@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1 — 2026-12-15
+
+- **Arreglado:** los transportistas de módulo con los tramos de precio o peso puestos a mano (como GLS) volvían a no dar precio. Ahora se calculan con sus tramos, como en el carrito. Solo los que calculan el precio con su propio módulo (MBE…) salen con «Se calcula al hacer el pedido».
+
 ## 2.2.0 — 2026-12-15
 
 - **Arreglado en PrestaShop 9:** la calculadora no daba precio (usaba una función de precios que ya no existe).
