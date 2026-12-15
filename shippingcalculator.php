@@ -1,183 +1,395 @@
 <?php
 /**
- * 2007-2025 PrestaShop
+ * Calculadora de gastos de envío en la ficha de producto.
  *
- * NOTICE OF LICENSE
+ * El cliente elige país (y provincia si el país las usa) y ve, sin añadir nada
+ * al carrito, cuánto le costaría el envío de ese producto con cada transportista,
+ * con el plazo de entrega. Usa los rangos de peso o de precio de los transportistas
+ * de PrestaShop, su comportamiento fuera de rango, el envío gratis por importe o peso
+ * de la tienda, los gastos de manipulación, el coste adicional del producto y el IVA
+ * del transportista.
  *
- * This source file is subject to the Academic Free License (AFL 3.0)
- * that is bundled with this package in the file LICENSE.txt.
- * It is also available through the world-wide-web at this URL:
- * http://opensource.org/licenses/afl-3.0.php
+ * Compatible con PrestaShop 1.7 a 9. Sin overrides.
  *
- * @author    Josraso <josraso@gmail.com>
- * @copyright 2007-2025 PrestaShop SA
- * @license   http://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
- * @version   v2.1.0
- * @date      2025-03-03 14:13:19
+ * @author josra
  */
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+require_once dirname(__FILE__) . '/classes/ShippingcalculatorUpdater.php';
+
 class ShippingCalculator extends Module
 {
+    /** Transportistas marcados (por id_reference, que no cambia al editar el transportista) */
+    const CONF_CARRIERS = 'SHIPPINGCALC_CARRIER_REFS';
+
+    /** Clave antigua (hasta 2.1.0): guardaba id_carrier, que cambia cada vez que se edita el transportista */
+    const CONF_CARRIERS_OLD = 'SHIPPING_CALCULATOR_CARRIERS';
+
+    /** Mostrar los transportistas de módulo (MBE, etc.) aunque su precio solo se sepa en el pedido */
+    const CONF_MODULE_CARRIERS = 'SHIPPINGCALC_MODULE_CARRIERS';
+
+    /** Título del bloque en la ficha */
+    const CONF_TITLE = 'SHIPPINGCALC_TITLE';
+
     public function __construct()
     {
         $this->name = 'shippingcalculator';
         $this->tab = 'shipping_logistics';
-        $this->version = '2.1.0';
-        $this->author = 'Josraso';
+        $this->version = '2.2.0';
+        $this->author = 'josra';
         $this->need_instance = 0;
-        $this->ps_versions_compliancy = [
-            'min' => '1.7',
-            'max' => _PS_VERSION_
-        ];
+        $this->ps_versions_compliancy = array(
+            'min' => '1.7.0.0',
+            'max' => _PS_VERSION_,
+        );
         $this->bootstrap = true;
 
         parent::__construct();
 
-        $this->displayName = $this->l('Product Shipping Calculator');
-        $this->description = $this->l('Allows customers to calculate shipping costs for products before adding them to cart.');
+        $this->displayName = $this->l('Calculadora de gastos de envío');
+        $this->description = $this->l('Permite al cliente calcular en la ficha de producto los gastos de envío a su país o provincia con cada transportista, antes de añadirlo al carrito.');
+        $this->confirmUninstall = $this->l('¿Seguro que quieres desinstalar la calculadora de envíos?');
+    }
 
-        $this->confirmUninstall = $this->l('Are you sure you want to uninstall?');
+    public function getUpdater()
+    {
+        return new ShippingcalculatorUpdater($this);
+    }
+
+    /** Hooks del módulo (sin los del actualizador) */
+    protected function getModuleHooks()
+    {
+        return array('displayProductAdditionalInfo', 'actionFrontControllerSetMedia');
     }
 
     public function install()
     {
-        return parent::install() &&
-            $this->registerHook('displayProductAdditionalInfo') &&
-            $this->registerHook('header') &&
-            Configuration::updateValue('SHIPPING_CALCULATOR_CARRIERS', '');
+        return parent::install()
+            && $this->registerHook($this->getModuleHooks())
+            && $this->getUpdater()->registerHooks()
+            && Configuration::updateValue(self::CONF_CARRIERS, '')
+            && Configuration::updateValue(self::CONF_MODULE_CARRIERS, 1)
+            && Configuration::updateValue(self::CONF_TITLE, '');
     }
 
     public function uninstall()
     {
-        return parent::uninstall() &&
-            Configuration::deleteByName('SHIPPING_CALCULATOR_CARRIERS');
+        $this->getUpdater()->notifyUninstall();
+
+        foreach (array(
+            self::CONF_CARRIERS,
+            self::CONF_CARRIERS_OLD,
+            self::CONF_MODULE_CARRIERS,
+            self::CONF_TITLE,
+            'SHIPPINGCALCULATOR_UPD_TS',
+            'SHIPPINGCALCULATOR_UPD_INFO',
+            'SHIPPINGCALCULATOR_UPD_SU',
+            'SHIPPINGCALCULATOR_UPD_LT',
+        ) as $key) {
+            Configuration::deleteByName($key);
+        }
+
+        return parent::uninstall();
     }
+
+    /**
+     * Autorreparación: hooks que falten (por si se actualizó subiendo archivos por FTP)
+     * y el hook antiguo displayHeader, que ya no se usa.
+     */
+    public function repairHooks()
+    {
+        $ok = true;
+        foreach ($this->getModuleHooks() as $hook) {
+            if (!$this->isRegisteredInHook($hook)) {
+                $ok = $this->registerHook($hook) && $ok;
+            }
+        }
+        foreach (array('displayHeader', 'header') as $old) {
+            if (Hook::getIdByName($old) && $this->isRegisteredInHook($old)) {
+                $this->unregisterHook($old);
+            }
+        }
+
+        return $this->getUpdater()->registerHooks() && $ok;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Configuración                                                       */
+    /* ------------------------------------------------------------------ */
 
     public function getContent()
     {
-        $output = '';
+        $updater = $this->getUpdater();
+        $output = $updater->processRequest();
+        $this->repairHooks();
 
         if (Tools::isSubmit('submitShippingCalculatorModule')) {
-            $selectedCarriers = Tools::getValue('SHIPPING_CALCULATOR_CARRIERS');
-            if (is_array($selectedCarriers)) {
-                $selectedCarriers = implode(',', $selectedCarriers);
-            }
-            Configuration::updateValue('SHIPPING_CALCULATOR_CARRIERS', $selectedCarriers);
-            $output .= $this->displayConfirmation($this->l('Settings updated'));
+            $refs = Tools::getValue('SHIPPINGCALC_CARRIERS');
+            $refs = is_array($refs) ? array_values(array_unique(array_filter(array_map('intval', $refs)))) : array();
+            Configuration::updateValue(self::CONF_CARRIERS, implode(',', $refs));
+            Configuration::updateValue(self::CONF_MODULE_CARRIERS, (int) Tools::getValue(self::CONF_MODULE_CARRIERS));
+            Configuration::updateValue(self::CONF_TITLE, trim(strip_tags((string) Tools::getValue(self::CONF_TITLE))));
+            $output .= $this->displayConfirmation($this->l('Ajustes guardados.'));
         }
 
-        return $output . $this->renderForm();
+        $forms = $this->renderForm();
+        $info = $updater->getInfo();
+        $panel = $updater->renderPanel();
+
+        return !empty($info['update_available'])
+            ? $output . $panel . $forms
+            : $output . $forms . $panel;
+    }
+
+    /** URL completa de la configuración: en PS 8/9 una relativa da 404 (ruta Symfony) */
+    protected function getConfigUrl($withToken = true)
+    {
+        $adminDir = defined('_PS_ADMIN_DIR_') ? basename(_PS_ADMIN_DIR_) . '/' : '';
+
+        return Tools::getShopDomainSsl(true) . __PS_BASE_URI__ . $adminDir
+            . 'index.php?controller=AdminModules&configure=' . $this->name
+            . '&tab_module=' . $this->tab . '&module_name=' . $this->name
+            . ($withToken ? '&token=' . Tools::getAdminTokenLite('AdminModules') : '');
     }
 
     protected function renderForm()
     {
         $carriers = Carrier::getCarriers(
-            $this->context->language->id,
-            true,
+            (int) $this->context->language->id,
+            false,
             false,
             false,
             null,
-            ALL_CARRIERS
+            Carrier::ALL_CARRIERS
         );
 
-        $carrierOptions = [];
+        $options = array();
         foreach ($carriers as $carrier) {
-            $carrierOptions[] = [
-                'id_option' => $carrier['id_carrier'],
-                'name' => $carrier['name']
-            ];
+            $ref = (int) $carrier['id_reference'] ? (int) $carrier['id_reference'] : (int) $carrier['id_carrier'];
+            $label = $carrier['name'];
+            if (!(int) $carrier['active']) {
+                $label .= ' ' . $this->l('(desactivado)');
+            }
+            if (!empty($carrier['is_module'])) {
+                $label .= ' ' . $this->l('(de módulo)');
+            }
+            $options[] = array('id_option' => $ref, 'name' => $label);
         }
 
-        $selectedCarriers = Configuration::get('SHIPPING_CALCULATOR_CARRIERS');
-        $selectedCarriers = $selectedCarriers ? explode(',', $selectedCarriers) : [];
+        $switch = array(
+            array('id' => 'on', 'value' => 1, 'label' => $this->l('Sí')),
+            array('id' => 'off', 'value' => 0, 'label' => $this->l('No')),
+        );
 
-        $fields_form = [
-            'form' => [
-                'legend' => [
-                    'title' => $this->l('Settings'),
+        $fields_form = array(
+            'form' => array(
+                'legend' => array(
+                    'title' => $this->l('Ajustes'),
                     'icon' => 'icon-cogs',
-                ],
-                'input' => [
-                    [
+                ),
+                'description' => $this->l('El bloque sale en la ficha de producto (hook displayProductAdditionalInfo). El cliente elige país, y provincia si el país las usa, y ve el precio del envío de ese producto, con la combinación y la cantidad elegidas, con cada transportista que llega a ese destino. El cálculo usa los rangos y zonas de cada transportista, el envío gratis por importe o peso de Transporte > Preferencias, los gastos de manipulación, el coste adicional de envío del producto y el IVA del transportista. No tiene en cuenta lo que ya haya en el carrito ni los cupones de envío gratis.'),
+                'input' => array(
+                    array(
+                        'type' => 'text',
+                        'label' => $this->l('Título del bloque'),
+                        'name' => self::CONF_TITLE,
+                        'desc' => $this->l('Vacío: «Calcula los gastos de envío».'),
+                        'col' => 6,
+                    ),
+                    array(
                         'type' => 'select',
-                        'label' => $this->l('Select Carriers'),
-                        'desc' => $this->l('Choose which carriers will be available in the calculator'),
-                        'name' => 'SHIPPING_CALCULATOR_CARRIERS[]',
+                        'label' => $this->l('Transportistas'),
+                        'desc' => $this->l('Los que pueden salir en la calculadora. Si no marcas ninguno, salen todos los que lleguen al destino. Pulsa Ctrl (Cmd en Mac) para marcar varios. Se guardan por transportista, así que no se pierden al editarlos.'),
+                        'name' => 'SHIPPINGCALC_CARRIERS[]',
                         'multiple' => true,
-                        'options' => [
-                            'query' => $carrierOptions,
+                        'size' => max(4, min(12, count($options))),
+                        'options' => array(
+                            'query' => $options,
                             'id' => 'id_option',
-                            'name' => 'name'
-                        ],
-                    ],
-                ],
-                'submit' => [
-                    'title' => $this->l('Save'),
-                    'class' => 'btn btn-default pull-right'
-                ]
-            ],
-        ];
+                            'name' => 'name',
+                        ),
+                    ),
+                    array(
+                        'type' => 'switch',
+                        'label' => $this->l('Transportistas de módulo'),
+                        'name' => self::CONF_MODULE_CARRIERS,
+                        'is_bool' => true,
+                        'values' => $switch,
+                        'desc' => $this->l('Los transportistas que calculan su precio con su propio módulo (MBE, etc.) necesitan un pedido real. Si está activado, salen en la lista con el texto «Se calcula al hacer el pedido»; si no, no salen.'),
+                    ),
+                ),
+                'submit' => array(
+                    'title' => $this->l('Guardar'),
+                ),
+            ),
+        );
 
         $helper = new HelperForm();
-
         $helper->show_toolbar = false;
         $helper->table = $this->table;
         $helper->module = $this;
-        $helper->default_form_language = $this->context->language->id;
-        $helper->allow_employee_form_lang = Configuration::get('PS_BO_ALLOW_EMPLOYEE_FORM_LANG', 0);
-
+        $helper->default_form_language = (int) $this->context->language->id;
+        $helper->allow_employee_form_lang = (int) Configuration::get('PS_BO_ALLOW_EMPLOYEE_FORM_LANG');
         $helper->identifier = $this->identifier;
         $helper->submit_action = 'submitShippingCalculatorModule';
-        $helper->currentIndex = $this->context->link->getAdminLink('AdminModules', false)
-            . '&configure=' . $this->name
-            . '&tab_module=' . $this->tab
-            . '&module_name=' . $this->name;
+        $helper->currentIndex = $this->getConfigUrl(false);
         $helper->token = Tools::getAdminTokenLite('AdminModules');
-
-        $helper->tpl_vars = [
-            'fields_value' => [
-                'SHIPPING_CALCULATOR_CARRIERS[]' => $selectedCarriers
-            ],
+        $helper->tpl_vars = array(
+            'fields_value' => array(
+                'SHIPPINGCALC_CARRIERS[]' => self::getAllowedCarrierRefs(),
+                self::CONF_MODULE_CARRIERS => (int) Configuration::get(self::CONF_MODULE_CARRIERS),
+                self::CONF_TITLE => (string) Configuration::get(self::CONF_TITLE),
+            ),
             'languages' => $this->context->controller->getLanguages(),
-            'id_language' => $this->context->language->id,
-        ];
+            'id_language' => (int) $this->context->language->id,
+        );
 
-        return $helper->generateForm([$fields_form]);
+        return $helper->generateForm(array($fields_form));
     }
 
-    public function hookDisplayHeader()
+    /**
+     * Transportistas permitidos, por id_reference (vacío = todos).
+     * Si viene de la 2.1.0 (guardaba id_carrier), los pasa a referencias una sola vez.
+     *
+     * @return int[]
+     */
+    public static function getAllowedCarrierRefs()
     {
-        $this->context->controller->addJS($this->_path.'views/js/front.js');
-        $this->context->controller->addCSS($this->_path.'views/css/front.css');
+        if (!Configuration::hasKey(self::CONF_CARRIERS) && Configuration::hasKey(self::CONF_CARRIERS_OLD)) {
+            $ids = array_filter(array_map('intval', explode(',', (string) Configuration::get(self::CONF_CARRIERS_OLD))));
+            $refs = array();
+            if ($ids) {
+                $rows = Db::getInstance()->executeS('SELECT `id_carrier`, `id_reference` FROM `' . _DB_PREFIX_ . 'carrier` WHERE `id_carrier` IN (' . implode(',', $ids) . ')');
+                foreach ((array) $rows as $row) {
+                    $refs[] = (int) $row['id_reference'] ? (int) $row['id_reference'] : (int) $row['id_carrier'];
+                }
+            }
+            Configuration::updateValue(self::CONF_CARRIERS, implode(',', array_unique($refs)));
+            Configuration::updateValue(self::CONF_MODULE_CARRIERS, 1);
+            Configuration::deleteByName(self::CONF_CARRIERS_OLD);
+        }
+
+        $raw = (string) Configuration::get(self::CONF_CARRIERS);
+
+        return $raw === '' ? array() : array_values(array_filter(array_map('intval', explode(',', $raw))));
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Front                                                               */
+    /* ------------------------------------------------------------------ */
+
+    /** CSS y JS en todo el front: así funciona también en la vista rápida de los listados */
+    public function hookActionFrontControllerSetMedia($params)
+    {
+        $controller = $this->context->controller;
+        if (!$controller || !method_exists($controller, 'registerJavascript')) {
+            return;
+        }
+        $controller->registerStylesheet('module-shippingcalculator', 'modules/' . $this->name . '/views/css/front.css', array('media' => 'all', 'priority' => 150));
+        $controller->registerJavascript('module-shippingcalculator', 'modules/' . $this->name . '/views/js/front.js', array('position' => 'bottom', 'priority' => 150));
+    }
+
+    /** Hook antiguo (hasta 2.1.0): se desregistra solo al abrir la configuración */
+    public function hookDisplayHeader($params)
+    {
+        return '';
     }
 
     public function hookDisplayProductAdditionalInfo($params)
     {
-        $product = new Product($params['product']['id_product']);
-        if (!Validate::isLoadedObject($product)) {
+        if (empty($params['product'])) {
+            return '';
+        }
+        $idProduct = (int) (is_object($params['product']) && !($params['product'] instanceof ArrayAccess)
+            ? $params['product']->id
+            : $params['product']['id_product']);
+        $idAttribute = 0;
+        if (!is_object($params['product']) || $params['product'] instanceof ArrayAccess) {
+            $idAttribute = isset($params['product']['id_product_attribute']) ? (int) $params['product']['id_product_attribute'] : 0;
+        }
+
+        $product = new Product($idProduct, false, (int) $this->context->language->id);
+        if (!Validate::isLoadedObject($product) || $product->is_virtual) {
             return '';
         }
 
-        $this->context->smarty->assign([
-            'module_dir' => $this->_path,
-            'product' => $product,
-            'countries' => Country::getCountries($this->context->language->id, true)
-        ]);
+        $countries = Country::getCountries((int) $this->context->language->id, true);
+        if (!$countries) {
+            return '';
+        }
+
+        $this->context->smarty->assign(array(
+            'sc_url' => $this->context->link->getModuleLink($this->name, 'ajax', array(), true),
+            'sc_id_product' => $idProduct,
+            'sc_id_product_attribute' => $idAttribute,
+            'sc_countries' => $countries,
+            'sc_default_country' => $this->getDefaultCountryId($countries),
+            'sc_default_state' => $this->getDefaultStateId(),
+            'sc_title' => (string) Configuration::get(self::CONF_TITLE),
+            'sc_uid' => 'sc' . Tools::passwdGen(6, 'NUMERIC'),
+        ));
 
         return $this->display(__FILE__, 'views/templates/hook/calculator.tpl');
     }
 
-    /**
-     * Get allowed carriers IDs
-     * @return array
-     */
-    public static function getAllowedCarriers()
+    /** País que sale marcado: el de la dirección del cliente, el de la visita o el de la tienda */
+    protected function getDefaultCountryId(array $countries)
     {
-        $carriers = Configuration::get('SHIPPING_CALCULATOR_CARRIERS');
-        return $carriers ? explode(',', $carriers) : [];
+        $active = array();
+        foreach ($countries as $c) {
+            $active[(int) $c['id_country']] = true;
+        }
+
+        $candidates = array();
+        $address = $this->getCustomerAddress();
+        if ($address) {
+            $candidates[] = (int) $address->id_country;
+        }
+        if (isset($this->context->country) && Validate::isLoadedObject($this->context->country)) {
+            $candidates[] = (int) $this->context->country->id;
+        }
+        $candidates[] = (int) Configuration::get('PS_COUNTRY_DEFAULT');
+
+        foreach ($candidates as $id) {
+            if ($id && isset($active[$id])) {
+                return $id;
+            }
+        }
+
+        return 0;
+    }
+
+    protected function getDefaultStateId()
+    {
+        $address = $this->getCustomerAddress();
+
+        return $address ? (int) $address->id_state : 0;
+    }
+
+    /** Dirección de entrega del carrito o, si no hay, la primera del cliente */
+    protected function getCustomerAddress()
+    {
+        static $address = null;
+        if ($address !== null) {
+            return $address ?: false;
+        }
+        $address = false;
+        $id = 0;
+        if (isset($this->context->cart) && $this->context->cart->id_address_delivery) {
+            $id = (int) $this->context->cart->id_address_delivery;
+        } elseif (isset($this->context->customer) && $this->context->customer->isLogged()) {
+            $id = (int) Address::getFirstCustomerAddressId((int) $this->context->customer->id);
+        }
+        if ($id) {
+            $obj = new Address($id);
+            if (Validate::isLoadedObject($obj) && !$obj->deleted) {
+                $address = $obj;
+            }
+        }
+
+        return $address ?: false;
     }
 }

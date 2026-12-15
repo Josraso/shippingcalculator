@@ -1,0 +1,18 @@
+# Changelog
+
+## 2.2.0 — 2026-12-15
+
+- **Arreglado en PrestaShop 9:** la calculadora no daba precio (usaba una función de precios que ya no existe).
+- **Arreglado:** salía «Gratis» cuando el transportista no tenía precio para ese peso o zona; ahora se respeta lo que hace la tienda (precio del rango más alto o transportista desactivado fuera de rango) y no salen transportistas sin precios en esa zona.
+- **Arreglado:** al cambiar de combinación (talla, color…) la calculadora dejaba de funcionar. Ahora sigue funcionando, recuerda el país y la provincia y recalcula sola. También funciona en la vista rápida de los listados.
+- **Arreglado:** los transportistas marcados se perdían al editar un transportista (PrestaShop le cambia el número). Ahora se guardan por transportista y los de la versión anterior se pasan solos.
+- **Cálculo como en el carrito:** peso de la combinación, cantidad elegida, precio con descuentos, envío gratis por importe o peso de la tienda, gastos de manipulación, coste adicional de envío del producto, IVA del transportista y moneda del cliente. Respeta los transportistas asignados al producto, sus medidas y peso máximos y los grupos de clientes.
+- **Nuevo:** sale marcado el país (y la provincia) del cliente, o el de la tienda. Solo se ven provincias activas.
+- **Nuevo:** opción para mostrar los transportistas de módulo (MBE…) con «Se calcula al hacer el pedido», y título del bloque configurable.
+- Todo en castellano, también los mensajes de error, que ahora dicen qué pasa. Productos virtuales sin calculadora.
+- Actualizaciones automáticas desde el servidor de josra.
+- Limpieza: fuera plantillas, JS y CSS que no se usaban y la tabla que nunca se llegaba a crear.
+
+## 2.1.0 — 2025-03-03
+
+- Versión subida a GitHub: calculadora en la ficha de producto con selección de transportistas.

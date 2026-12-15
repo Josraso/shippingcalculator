@@ -1,19 +1,8 @@
 <?php
 /**
- * 2007-2025 PrestaShop
+ * Calculadora de gastos de envío: peticiones AJAX del front (provincias y cálculo).
  *
- * NOTICE OF LICENSE
- *
- * This source file is subject to the Academic Free License (AFL 3.0)
- * that is bundled with this package in the file LICENSE.txt.
- * It is also available through the world-wide-web at this URL:
- * http://opensource.org/licenses/afl-3.0.php
- *
- * @author    Josraso <josraso@gmail.com>
- * @copyright 2007-2025 PrestaShop SA
- * @license   http://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
- * @version   v2.1.0
- * @date      2025-03-03 14:41:51
+ * @author josra
  */
 
 if (!defined('_PS_VERSION_')) {
@@ -22,380 +11,400 @@ if (!defined('_PS_VERSION_')) {
 
 class ShippingCalculatorAjaxModuleFrontController extends ModuleFrontController
 {
+    /** Cantidad máxima que se acepta en el cálculo */
+    const MAX_QTY = 9999;
+
+    public function init()
+    {
+        $this->ajax = true;
+        parent::init();
+    }
+
     public function initContent()
     {
-        parent::initContent();
+        // Sin plantilla: todo se responde en displayAjax()
+    }
 
-        header('Content-Type: application/json');
-
+    public function displayAjax()
+    {
         try {
-            $action = Tools::getValue('action');
-
-            if (!$action) {
-                throw new Exception('Action not specified');
-            }
-
-            switch ($action) {
+            switch ((string) Tools::getValue('action')) {
                 case 'getStates':
-                    $response = $this->getStates();
+                    $data = $this->getStates();
                     break;
                 case 'calculateShipping':
-                    $response = $this->calculateShipping();
+                    $data = $this->calculateShipping();
                     break;
                 default:
-                    throw new Exception('Invalid action');
+                    throw new Exception($this->module->l('Petición no válida: falta la acción a realizar.', 'ajax'));
             }
-
-            die(json_encode([
-                'success' => true,
-                'data' => $response
-            ]));
-
+            $this->sendJson(array('success' => true, 'data' => $data));
         } catch (Exception $e) {
-            die(json_encode([
-                'success' => false,
-                'error' => $e->getMessage()
-            ]));
+            $this->sendJson(array('success' => false, 'error' => $e->getMessage()));
+        } catch (Throwable $e) {
+            PrestaShopLogger::addLog('shippingcalculator: ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')', 3);
+            $this->sendJson(array('success' => false, 'error' => $this->module->l('No se ha podido calcular el envío por un error interno de la tienda. Está anotado en el registro de PrestaShop.', 'ajax')));
         }
     }
+
+    protected function sendJson(array $payload)
+    {
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store, no-cache, must-revalidate');
+        }
+        echo json_encode($payload);
+        exit;
+    }
+
+    protected function t($text)
+    {
+        return $this->module->l($text, 'ajax');
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Provincias                                                          */
+    /* ------------------------------------------------------------------ */
 
     protected function getStates()
     {
-        $id_country = (int)Tools::getValue('id_country');
-        
-        if (!$id_country) {
-            throw new Exception('Country ID is required');
-        }
+        $country = $this->loadCountry((int) Tools::getValue('id_country'));
 
-        // Verificar la configuración del país
-        $country = new Country($id_country);
-        if (!Validate::isLoadedObject($country)) {
-            throw new Exception('Invalid country');
-        }
-
-        // Si el país no está configurado para mostrar estados, devolver que no tiene
         if (!$country->contains_states) {
-            return [
-                'hasStates' => false,
-                'states' => [],
-                'requireState' => false
-            ];
+            return array('hasStates' => false, 'states' => array());
         }
 
-        // Solo obtener estados si el país está configurado para mostrarlos
-        $states = State::getStatesByIdCountry($id_country);
-        
-        return [
-            'hasStates' => !empty($states),
-            'states' => $states,
-            'requireState' => (!empty($states) && $country->contains_states)
-        ];
+        $states = array();
+        foreach ($this->getActiveStates((int) $country->id) as $state) {
+            $states[] = array('id_state' => (int) $state['id_state'], 'name' => $state['name']);
+        }
+        usort($states, array($this, 'sortByName'));
+
+        return array('hasStates' => !empty($states), 'states' => $states);
     }
+
+    /** Provincias activas (en las primeras 1.7, getStatesByIdCountry no filtra por activas) */
+    protected function getActiveStates($idCountry)
+    {
+        $active = array();
+        foreach ((array) State::getStatesByIdCountry((int) $idCountry) as $state) {
+            if (!isset($state['active']) || (int) $state['active']) {
+                $active[] = $state;
+            }
+        }
+
+        return $active;
+    }
+
+    public function sortByName($a, $b)
+    {
+        return strcoll(Tools::strtolower($a['name']), Tools::strtolower($b['name']));
+    }
+
+    /** @return Country */
+    protected function loadCountry($idCountry)
+    {
+        if (!$idCountry) {
+            throw new Exception($this->t('Elige un país.'));
+        }
+        $country = new Country($idCountry, (int) $this->context->language->id);
+        if (!Validate::isLoadedObject($country) || !$country->active) {
+            throw new Exception($this->t('Ese país no está disponible para envíos en esta tienda.'));
+        }
+
+        return $country;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Cálculo                                                             */
+    /* ------------------------------------------------------------------ */
 
     protected function calculateShipping()
     {
-        $id_country = (int)Tools::getValue('id_country');
-        $id_state = (int)Tools::getValue('id_state');
-        $id_product = (int)Tools::getValue('id_product');
+        $idLang = (int) $this->context->language->id;
+        $country = $this->loadCountry((int) Tools::getValue('id_country'));
+        $idState = (int) Tools::getValue('id_state');
+        $idProduct = (int) Tools::getValue('id_product');
+        $idAttribute = (int) Tools::getValue('id_product_attribute');
+        $qty = max(1, min(self::MAX_QTY, (int) Tools::getValue('qty', 1)));
 
-        if (!$id_country || !$id_product) {
-            throw new Exception('Missing required parameters');
-        }
-
-        // Verificar la configuración del país
-        $country = new Country($id_country);
-        if (!Validate::isLoadedObject($country)) {
-            throw new Exception('Invalid country');
-        }
-
-        // Solo verificar estado si el país está configurado para usarlos
+        // Provincia: obligatoria si el país las usa y tiene alguna activa
+        $state = null;
         if ($country->contains_states) {
-            $states = State::getStatesByIdCountry($id_country);
-            if (!empty($states) && !$id_state) {
-                throw new Exception('State/Province is required for this country');
+            $states = $this->getActiveStates((int) $country->id);
+            if ($states && !$idState) {
+                throw new Exception($this->t('Elige la provincia: en este país el envío depende de ella.'));
+            }
+            if ($idState) {
+                $state = new State($idState);
+                if (!Validate::isLoadedObject($state) || (int) $state->id_country !== (int) $country->id || !$state->active) {
+                    throw new Exception($this->t('Esa provincia no pertenece al país elegido.'));
+                }
+            }
+        } else {
+            $idState = 0;
+        }
+
+        $product = new Product($idProduct, false, $idLang);
+        if (!Validate::isLoadedObject($product) || !$product->active) {
+            throw new Exception($this->t('No se encuentra el producto, o no está a la venta.'));
+        }
+        if ($product->is_virtual) {
+            return $this->result($country, $state, array(), $this->t('Este producto no necesita envío.'));
+        }
+        if ($idAttribute) {
+            $combination = new Combination($idAttribute);
+            if (!Validate::isLoadedObject($combination) || (int) $combination->id_product !== (int) $product->id) {
+                $idAttribute = 0;
+            }
+        }
+        if (!$idAttribute && $product->hasAttributes()) {
+            $idAttribute = (int) Product::getDefaultAttribute((int) $product->id);
+        }
+
+        // Zona: la de la provincia si tiene, si no la del país
+        $idZone = ($state && (int) $state->id_zone) ? (int) $state->id_zone : (int) $country->id_zone;
+        if (!$idZone) {
+            throw new Exception($this->t('Ese destino no tiene zona de envío asignada en la tienda.'));
+        }
+
+        // Peso, medidas e importe del envío de este producto con la cantidad elegida
+        $unitWeight = (float) $product->weight;
+        if ($idAttribute) {
+            $unitWeight += (float) Db::getInstance()->getValue('SELECT `weight` FROM `' . _DB_PREFIX_ . 'product_attribute` WHERE `id_product_attribute` = ' . (int) $idAttribute);
+        }
+        $totalWeight = max(0, $unitWeight) * $qty;
+        // Como el carrito: importe de los productos con IVA, en la moneda del cliente
+        $orderTotal = (float) Product::getPriceStatic((int) $product->id, true, $idAttribute, 6, null, false, true, $qty) * $qty;
+        $currency = $this->context->currency;
+
+        // Dirección ficticia para el IVA del transportista
+        $address = new Address();
+        $address->id_country = (int) $country->id;
+        $address->id_state = (int) $idState;
+
+        $withTax = !Tax::excludeTaxeOption() && Product::getTaxCalculationMethod((int) $this->context->customer->id) == PS_TAX_INC;
+
+        $options = array();
+        foreach ($this->getCandidateCarriers($product, $idZone) as $row) {
+            $option = $this->priceCarrier($row, $product, $idZone, $totalWeight, $orderTotal, $qty, $currency, $address, $withTax);
+            if ($option !== null) {
+                $options[] = $option;
             }
         }
 
-        $product = new Product($id_product);
-        if (!Validate::isLoadedObject($product)) {
-            throw new Exception('Invalid product');
+        usort($options, array($this, 'sortOptions'));
+
+        return $this->result($country, $state, $options, '', $withTax);
+    }
+
+    protected function result(Country $country, $state, array $options, $notice = '', $withTax = true)
+    {
+        return array(
+            'shipping_options' => $options,
+            'country' => is_array($country->name) ? reset($country->name) : $country->name,
+            'state' => $state ? $state->name : '',
+            'notice' => $notice,
+            'tax_label' => Tax::excludeTaxeOption() ? '' : ($withTax ? $this->t('IVA incluido') : $this->t('sin IVA')),
+        );
+    }
+
+    public function sortOptions($a, $b)
+    {
+        // Los de precio desconocido (de módulo), al final
+        if ($a['price_raw'] === null || $b['price_raw'] === null) {
+            return $a['price_raw'] === null ? ($b['price_raw'] === null ? 0 : 1) : -1;
+        }
+        if ($a['price_raw'] == $b['price_raw']) {
+            return 0;
         }
 
-        // Obtener la zona según el país y estado si corresponde
-        $id_zone = $this->getZoneByCountryAndState($id_country, $id_state);
-        if (!$id_zone) {
-            throw new Exception('No shipping zone found for this destination');
+        return $a['price_raw'] < $b['price_raw'] ? -1 : 1;
+    }
+
+    /**
+     * Transportistas activos que llegan a la zona y sirven al grupo del cliente, limitados a los
+     * marcados en el módulo, a los que tenga asignados el producto y a sus medidas y peso máximos.
+     */
+    protected function getCandidateCarriers(Product $product, $idZone)
+    {
+        $groups = $this->context->customer && $this->context->customer->id
+            ? $this->context->customer->getGroups()
+            : array((int) Configuration::get('PS_UNIDENTIFIED_GROUP'));
+        if (!Group::isFeatureActive()) {
+            $groups = null;
         }
 
-        // Obtener todos los transportistas que sirven a esta zona
-        $carriers = $this->getCarriersForZone($id_zone);
-        if (empty($carriers)) {
-            throw new Exception('No carriers available for this zone');
+        $carriers = Carrier::getCarriers(
+            (int) $this->context->language->id,
+            true,
+            false,
+            (int) $idZone,
+            $groups,
+            Carrier::PS_CARRIERS_AND_CARRIER_MODULES_NEED_RANGE
+        );
+
+        $allowed = ShippingCalculator::getAllowedCarrierRefs();
+        $showModules = (bool) Configuration::get(ShippingCalculator::CONF_MODULE_CARRIERS);
+
+        // Transportistas asignados al producto (pestaña Envío de la ficha)
+        $productRefs = array();
+        foreach ((array) $product->getCarriers() as $pc) {
+            $productRefs[] = (int) $pc['id_reference'];
         }
 
-        $shipping_options = [];
-
-        foreach ($carriers as $carrier) {
-            try {
-                $carrier_obj = new Carrier($carrier['id_carrier']);
-                if (!Validate::isLoadedObject($carrier_obj) || !$carrier_obj->active || $carrier_obj->deleted) {
-                    continue;
-                }
-
-                // Verificar si el transportista está activo para el rango actual
-                if (!$this->isCarrierAvailableForRange($carrier_obj, $product)) {
-                    continue;
-                }
-
-                // Si es transportista gratuito
-                if ($carrier['is_free'] || $carrier_obj->is_free) {
-                    $shipping_options[] = [
-                        'carrier_id' => (int)$carrier['id_carrier'],
-                        'name' => $carrier['name'],
-                        'delay' => $carrier['delay'],
-                        'price' => 'Free',
-                        'price_raw' => 0
-                    ];
-                    continue;
-                }
-
-                $shipping_cost = $this->calculateCarrierCost(
-                    $carrier_obj,
-                    $product,
-                    $id_country,
-                    $id_state,
-                    $id_zone
-                );
-
-                if ($shipping_cost !== false && $shipping_cost >= 0) {
-                    $shipping_options[] = [
-                        'carrier_id' => (int)$carrier['id_carrier'],
-                        'name' => $carrier['name'],
-                        'delay' => $carrier['delay'],
-                        'price' => ($shipping_cost == 0) ? 'Free' : Tools::displayPrice($shipping_cost),
-                        'price_raw' => (float)$shipping_cost
-                    ];
-                }
-            } catch (Exception $e) {
-                PrestaShopLogger::addLog(
-                    'ShippingCalculator - Error with carrier ' . $carrier['id_carrier'] . ': ' . $e->getMessage(),
-                    3
-                );
+        $result = array();
+        foreach ((array) $carriers as $row) {
+            $ref = (int) $row['id_reference'] ? (int) $row['id_reference'] : (int) $row['id_carrier'];
+            if ($allowed && !in_array($ref, $allowed, true)) {
                 continue;
             }
+            if ($productRefs && !in_array($ref, $productRefs, true)) {
+                continue;
+            }
+            if (!empty($row['is_module']) && !$showModules) {
+                continue;
+            }
+            $result[] = $row;
         }
 
-        if (empty($shipping_options)) {
-            throw new Exception('No shipping options available for this destination and product');
-        }
-
-        // Ordenar por precio
-        usort($shipping_options, function($a, $b) {
-            return $a['price_raw'] <=> $b['price_raw'];
-        });
-
-        return [
-            'shipping_options' => $shipping_options,
-            'country' => Country::getNameById($this->context->language->id, $id_country),
-            'state' => $id_state ? State::getNameById($id_state) : '',
-            'product_weight' => $product->weight
-        ];
+        return $result;
     }
 
-    private function isCarrierAvailableForRange($carrier, $product)
+    /**
+     * Precio de un transportista, siguiendo Cart::getPackageShippingCost() del núcleo.
+     *
+     * @return array|null null si el transportista no puede llevarlo
+     */
+    protected function priceCarrier(array $row, Product $product, $idZone, $totalWeight, $orderTotal, $qty, $currency, Address $address, $withTax)
     {
-        // Verificar si el transportista está eliminado o inactivo
-        if ($carrier->deleted || !$carrier->active) {
-            return false;
+        $carrier = new Carrier((int) $row['id_carrier'], (int) $this->context->language->id);
+        if (!Validate::isLoadedObject($carrier) || !$carrier->active || $carrier->deleted) {
+            return null;
         }
 
-        // Verificar el peso máximo si está configurado
-        if ($carrier->max_weight > 0 && $product->weight > $carrier->max_weight) {
-            return false;
+        // Medidas y peso máximos del transportista
+        if (((int) $carrier->max_width > 0 && (int) $carrier->max_width < (int) $product->width)
+            || ((int) $carrier->max_height > 0 && (int) $carrier->max_height < (int) $product->height)
+            || ((int) $carrier->max_depth > 0 && (int) $carrier->max_depth < (int) $product->depth)
+            || ((float) $carrier->max_weight > 0 && (float) $carrier->max_weight < $totalWeight)) {
+            return null;
         }
 
-        // Verificar rangos según el tipo de rango configurado
-        $range_table = $carrier->getRangeTable();
-        if ($range_table == 'range_weight') {
-            return $this->isInWeightRange($carrier->id, $product->weight);
-        } elseif ($range_table == 'range_price') {
-            return $this->isInPriceRange($carrier->id, $product->price);
+        $delay = is_array($carrier->delay) ? (string) reset($carrier->delay) : (string) $carrier->delay;
+        $option = array(
+            'carrier_id' => (int) $carrier->id,
+            'name' => (string) $carrier->name === '0' ? Configuration::get('PS_SHOP_NAME') : (string) $carrier->name,
+            'delay' => $delay,
+            'price' => '',
+            'price_raw' => 0.0,
+            'free' => false,
+        );
+
+        if ($carrier->is_free) {
+            return $this->freeOption($option);
         }
 
-        return true;
-    }
+        $method = $carrier->getShippingMethod();
+        $idCurrency = (int) $currency->id;
 
-    private function getZoneByCountryAndState($id_country, $id_state)
-    {
-        // Si hay estado configurado, intentar obtener su zona primero
-        if ($id_state) {
-            $state_zone = Db::getInstance()->getValue('
-                SELECT id_zone
-                FROM ' . _DB_PREFIX_ . 'state
-                WHERE id_state = ' . (int)$id_state
-            );
-            
-            if ($state_zone) {
-                return (int)$state_zone;
+        // Sin precios para esta zona: PrestaShop no lo ofrece
+        if (($method == Carrier::SHIPPING_METHOD_WEIGHT && $carrier->getMaxDeliveryPriceByWeight((int) $idZone) === false)
+            || ($method == Carrier::SHIPPING_METHOD_PRICE && $carrier->getMaxDeliveryPriceByPrice((int) $idZone) === false)) {
+            if (!$carrier->is_module) {
+                return null;
             }
         }
 
-        // Si no hay estado o no tiene zona configurada, usar la zona del país
-        return (int)Db::getInstance()->getValue('
-            SELECT id_zone
-            FROM ' . _DB_PREFIX_ . 'country
-            WHERE id_country = ' . (int)$id_country
-        );
-    }
-
-    private function getCarriersForZone($id_zone)
-    {
-        $allowedCarriers = ShippingCalculator::getAllowedCarriers();
-        $carrierCondition = '';
-        
-        if (!empty($allowedCarriers)) {
-            $carrierCondition = ' AND c.id_carrier IN (' . implode(',', array_map('intval', $allowedCarriers)) . ')';
-        }
-
-        return Db::getInstance()->executeS('
-            SELECT DISTINCT 
-                c.*, 
-                cl.delay,
-                c.is_free,
-                c.shipping_handling
-            FROM ' . _DB_PREFIX_ . 'carrier c
-            LEFT JOIN ' . _DB_PREFIX_ . 'carrier_lang cl ON (
-                c.id_carrier = cl.id_carrier 
-                AND cl.id_lang = ' . (int)$this->context->language->id . '
-            )
-            INNER JOIN ' . _DB_PREFIX_ . 'carrier_zone cz ON (
-                c.id_carrier = cz.id_carrier 
-                AND cz.id_zone = ' . (int)$id_zone . '
-            )
-            WHERE c.deleted = 0 
-            AND c.active = 1' . 
-            $carrierCondition . '
-            ORDER BY c.position ASC'
-        );
-    }
-
-    private function isInWeightRange($id_carrier, $weight)
-    {
-        $ranges = Db::getInstance()->executeS('
-            SELECT delimiter1, delimiter2
-            FROM ' . _DB_PREFIX_ . 'range_weight
-            WHERE id_carrier = ' . (int)$id_carrier . '
-            ORDER BY delimiter1 ASC'
-        );
-
-        if (empty($ranges)) {
-            return true; // Si no hay rangos de peso, se considera válido
-        }
-
-        foreach ($ranges as $range) {
-            if ($weight >= $range['delimiter1'] && $weight <= $range['delimiter2']) {
-                return true;
+        // «Desactivar el transportista» fuera de rango
+        if ($carrier->range_behavior) {
+            if (($method == Carrier::SHIPPING_METHOD_WEIGHT && Carrier::checkDeliveryPriceByWeight((int) $carrier->id, $totalWeight, (int) $idZone) === false)
+                || ($method == Carrier::SHIPPING_METHOD_PRICE && Carrier::checkDeliveryPriceByPrice((int) $carrier->id, $orderTotal, (int) $idZone, $idCurrency) === false)) {
+                return null;
             }
         }
 
-        return false;
-    }
-
-    private function isInPriceRange($id_carrier, $price)
-    {
-        $ranges = Db::getInstance()->executeS('
-            SELECT delimiter1, delimiter2
-            FROM ' . _DB_PREFIX_ . 'range_price
-            WHERE id_carrier = ' . (int)$id_carrier . '
-            ORDER BY delimiter1 ASC'
-        );
-
-        if (empty($ranges)) {
-            return true; // Si no hay rangos de precio, se considera válido
+        // Envío gratis de la tienda por importe o por peso (Transporte > Preferencias)
+        $freePrice = (float) Configuration::get('PS_SHIPPING_FREE_PRICE');
+        $freeWeight = (float) Configuration::get('PS_SHIPPING_FREE_WEIGHT');
+        if (($freePrice > 0 && $orderTotal >= Tools::convertPrice($freePrice, $currency))
+            || ($freeWeight > 0 && $totalWeight >= $freeWeight)) {
+            return $carrier->is_module ? $this->moduleOption($option) : $this->freeOption($option);
         }
 
-        foreach ($ranges as $range) {
-            if ($price >= $range['delimiter1'] && $price <= $range['delimiter2']) {
-                return true;
-            }
+        // Transportistas de módulo: su precio sale de su propio módulo con un carrito real
+        if ($carrier->is_module) {
+            return $this->moduleOption($option);
         }
 
-        return false;
-    }
-
-    private function calculateCarrierCost($carrier, $product, $id_country, $id_state, $id_zone)
-    {
-        $shipping_cost = false;
-
-        // Primero intentar por peso si el transportista usa rangos de peso
-        if ($carrier->getRangeTable() == 'range_weight') {
-            $shipping_cost = $this->getDeliveryCostByWeight(
-                $carrier->id,
-                $product->weight,
-                $id_zone
-            );
+        if ($method == Carrier::SHIPPING_METHOD_WEIGHT) {
+            $cost = (float) $carrier->getDeliveryPriceByWeight($totalWeight, (int) $idZone);
+        } else {
+            $cost = (float) $carrier->getDeliveryPriceByPrice($orderTotal, (int) $idZone, $idCurrency);
         }
 
-        // Solo intentar por precio si no se encontró coste por peso
-        if ($shipping_cost === false) {
-            $shipping_cost = $this->getDeliveryCostByPrice(
-                $carrier->id,
-                $product->price,
-                $id_zone
-            );
-        }
-
-        if ($shipping_cost === false || $shipping_cost < 0) {
-            return false;
-        }
-
-        // Aplicar costes de manipulación si corresponde
         if ($carrier->shipping_handling) {
-            $shipping_cost += (float)Configuration::get('PS_SHIPPING_HANDLING');
+            $cost += (float) Configuration::get('PS_SHIPPING_HANDLING');
+        }
+        $cost += (float) $product->additional_shipping_cost * $qty;
+
+        $cost = Tools::convertPrice($cost, $currency);
+
+        if ($withTax && !Configuration::get('PS_ATCP_SHIPWRAP')) {
+            $rate = (float) $carrier->getTaxesRate($address);
+            $cost *= 1 + ($rate / 100);
         }
 
-        // Aplicar impuestos
-        $address = new Address();
-        $address->id_country = $id_country;
-        $address->id_state = $id_state;
-        
-        $tax_calculator = $carrier->getTaxCalculator($address);
-        if ($tax_calculator) {
-            $shipping_cost = $tax_calculator->addTaxes($shipping_cost);
+        $cost = Tools::ps_round($cost, $this->getPrecision());
+        if ($cost <= 0) {
+            return $this->freeOption($option);
         }
 
-        return Tools::ps_round($shipping_cost, 2);
-    }
- 
-    private function getDeliveryCostByWeight($id_carrier, $weight, $id_zone)
-    {
-        return (float)Db::getInstance()->getValue('
-            SELECT d.price
-            FROM ' . _DB_PREFIX_ . 'delivery d
-            INNER JOIN ' . _DB_PREFIX_ . 'range_weight w ON (
-                d.id_range_weight = w.id_range_weight
-                AND d.id_carrier = ' . (int)$id_carrier . '
-            )
-            WHERE d.id_zone = ' . (int)$id_zone . '
-            AND ' . (float)$weight . ' >= w.delimiter1
-            AND ' . (float)$weight . ' <= w.delimiter2
-            AND d.id_carrier = ' . (int)$id_carrier
-        );
+        $option['price_raw'] = (float) $cost;
+        $option['price'] = $this->formatPrice($cost, $currency);
+
+        return $option;
     }
 
-    private function getDeliveryCostByPrice($id_carrier, $price, $id_zone)
+    protected function freeOption(array $option)
     {
-        return (float)Db::getInstance()->getValue('
-            SELECT d.price
-            FROM ' . _DB_PREFIX_ . 'delivery d
-            INNER JOIN ' . _DB_PREFIX_ . 'range_price p ON (
-                d.id_range_price = p.id_range_price
-                AND d.id_carrier = ' . (int)$id_carrier . '
-            )
-            WHERE d.id_zone = ' . (int)$id_zone . '
-            AND ' . (float)$price . ' >= p.delimiter1
-            AND ' . (float)$price . ' <= p.delimiter2
-            AND d.id_carrier = ' . (int)$id_carrier
-        );
+        $option['price'] = $this->t('Gratis');
+        $option['price_raw'] = 0.0;
+        $option['free'] = true;
+
+        return $option;
+    }
+
+    protected function moduleOption(array $option)
+    {
+        $option['price'] = $this->t('Se calcula al hacer el pedido');
+        $option['price_raw'] = null;
+
+        return $option;
+    }
+
+    protected function getPrecision()
+    {
+        if (method_exists($this->context, 'getComputingPrecision')) {
+            return (int) $this->context->getComputingPrecision();
+        }
+
+        return 2;
+    }
+
+    /** Precio con el formato de la tienda (Tools::displayPrice no existe en PS 9) */
+    protected function formatPrice($amount, $currency)
+    {
+        if (method_exists($this->context, 'getCurrentLocale')) {
+            $locale = $this->context->getCurrentLocale();
+            if ($locale) {
+                return $locale->formatPrice($amount, $currency->iso_code);
+            }
+        }
+        if (method_exists('Tools', 'displayPrice')) {
+            return Tools::displayPrice($amount, $currency);
+        }
+
+        return number_format($amount, 2, ',', '.') . ' ' . $currency->sign;
     }
 }
